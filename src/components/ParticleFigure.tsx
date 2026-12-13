@@ -1,0 +1,713 @@
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+import { generateFigurePoints, POINT_COUNT } from "../three/figures";
+
+interface ParticleFigureProps {
+  figure: string;
+  replayKey: number;
+}
+
+const OUT_DURATION = 2.4; // seconds
+const IN_DURATION = 3.5; // seconds
+const MORPH_DURATION = OUT_DURATION + IN_DURATION; // seconds
+const OUT_FRACTION = OUT_DURATION / MORPH_DURATION; // ~0.407
+const IN_FRACTION = 1 - OUT_FRACTION;
+
+const INITIAL_DURATION = 7.5; // seconds: initial assembly (in-only)
+
+
+
+/** Wrap angle to [-PI, PI) so interpolation never spins nearly a full circle back. */
+function wrapToPi(angle: number) {
+  const TWO_PI = Math.PI * 2;
+  let a = angle % TWO_PI;
+  if (a >= Math.PI) a -= TWO_PI;
+  if (a < -Math.PI) a += TWO_PI;
+  return a;
+}
+
+const FOV = 42;
+const CAM_Z = 8;
+
+/**
+ * Position and scale so the wheel always fits entirely in the left half:
+ * center at x = -0.5 * halfW (25% of screen width), diameter limited by
+ * both screen height (55%) and half-width (82% of halfW).
+ */
+function computeFigureLayout(aspect: number) {
+  const visibleH = 2 * CAM_Z * Math.tan((FOV * Math.PI) / 360);
+  const halfW = (visibleH * aspect) / 2;
+  const centerX = -0.5 * halfW;
+  const diameter = Math.min(0.55 * visibleH, 0.82 * halfW);
+  const scale = diameter / 2;
+  return { centerX, scale, visibleH, halfW };
+}
+
+/**
+ * Per-figure orientation pose: baseY, baseX, and optional spin flag.
+ * Applied as rotation = pose * ease(progress) + sway (smooth from 0 during assembly).
+ */
+const POSE: Record<string, { baseY: number; baseX: number; spin?: boolean }> = {
+  wheel: { baseY: 0.45, baseX: -0.12 },
+  book: { baseY: -0.35, baseX: -0.28 },
+  telescope: { baseY: 0.05, baseX: 0 },
+  locomotive: { baseY: 0.42, baseX: 0.02 },
+  bulb: { baseY: 0.55, baseX: -0.22 },
+  airplane: { baseY: 1.25, baseX: 0.08 },
+  dna: { baseY: 0.30, baseX: 0 },
+  rocket: { baseY: 0.25, baseX: 0 },
+  web: { baseY: 0, baseX: 0, spin: true },
+  smartphone: { baseY: 0.38, baseX: -0.12 },
+};
+
+export default function ParticleFigure({ figure, replayKey }: ParticleFigureProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const startTimeRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const pointsRef = useRef<THREE.Points | null>(null);
+  const materialRef = useRef<THREE.ShaderMaterial | null>(null);
+  const geometryRef = useRef<THREE.BufferGeometry | null>(null);
+
+  // Transition state
+  const transitionStartRef = useRef<number | null>(null);
+  const transitionKindRef = useRef<"in-only" | "morph" | "retarget-in" | null>(null);
+  const snapshotPositionsRef = useRef<Float32Array | null>(null);
+  const targetPositionsRef = useRef<Float32Array | null>(null);
+  const scatterPositionsRef = useRef<Float32Array | null>(null);
+  const outDelaysRef = useRef<Float32Array | null>(null);
+  const inDelaysRef = useRef<Float32Array | null>(null);
+  const seedsRef = useRef<Float32Array | null>(null);
+  const currentPoseRef = useRef<{ baseY: number; baseX: number }>({ baseY: 0, baseX: 0 });
+  const targetPoseRef = useRef<{ baseY: number; baseX: number }>({ baseY: 0, baseX: 0 });
+  const isAssembledRef = useRef<boolean>(false);
+  const assembledTimeRef = useRef<number | null>(null);
+  const prevFigureRef = useRef<string>(figure);
+  const prevReplayKeyRef = useRef<number>(replayKey);
+  const pendingTargetAlphaRef = useRef<Float32Array | null>(null);
+  const pendingTargetWarmRef = useRef<Float32Array | null>(null);
+  const currentFigureRef = useRef<string>(figure);
+  // Attribute crossfade: aAlphaFrom/aWarmFrom = snapshot of effective values
+  // at transition trigger; aAlpha/aWarm = new target. uAttrMix blends them.
+  const attrFromAlphaRef = useRef<Float32Array | null>(null);
+  const attrFromWarmRef = useRef<Float32Array | null>(null);
+
+  // Mount effect: create renderer/scene/camera/points/geometry/material once
+  useEffect(() => {
+    if (!containerRef.current || !canvasRef.current) return;
+
+    const canvas = canvasRef.current;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const dpr = Math.min(window.devicePixelRatio, 2);
+
+    // Renderer
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: true,
+    });
+    renderer.setSize(width, height);
+    renderer.setPixelRatio(dpr);
+    renderer.setClearColor(0x000000, 0);
+    rendererRef.current = renderer;
+
+    // Scene
+    const scene = new THREE.Scene();
+    sceneRef.current = scene;
+
+    // Camera
+    const fov = FOV;
+    const aspect = width / height;
+    const camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 100);
+    camera.position.z = CAM_Z;
+    cameraRef.current = camera;
+
+    // Generate initial figure points
+    const { positions: figurePositions, alpha: figureAlpha, warm: figureWarm } = generateFigurePoints(figure);
+    targetPositionsRef.current = figurePositions;
+    const pointCount = POINT_COUNT;
+
+    // Geometry: start with scatter positions, target is the initial figure
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(pointCount * 3);
+    const alphas = new Float32Array(pointCount);
+    const warms = new Float32Array(pointCount);
+
+    // Scatter positions for initial assembly
+    const layout = computeFigureLayout(aspect);
+    for (let i = 0; i < pointCount; i++) {
+      const idx = i * 3;
+      positions[idx] = (Math.random() - 0.5) * layout.halfW * 2;
+      positions[idx + 1] = (Math.random() - 0.5) * layout.visibleH;
+      positions[idx + 2] = (Math.random() - 0.5) * 5;
+      alphas[i] = figureAlpha[i];
+      warms[i] = figureWarm[i];
+    }
+
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("aAlpha", new THREE.BufferAttribute(alphas, 1));
+    geometry.setAttribute("aWarm", new THREE.BufferAttribute(warms, 1));
+    geometry.setAttribute("aAlphaFrom", new THREE.BufferAttribute(new Float32Array(alphas), 1));
+    geometry.setAttribute("aWarmFrom", new THREE.BufferAttribute(new Float32Array(warms), 1));
+    geometryRef.current = geometry;
+
+    // Shader material
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uProgress: { value: 0 },
+        uTime: { value: 0 },
+        uViewport: { value: new THREE.Vector2(width, height) },
+        uPixelRatio: { value: dpr },
+        uAssembled: { value: 0 },
+        uAttrMix: { value: 1 },
+      },
+      vertexShader: `
+        uniform float uProgress;
+        uniform float uTime;
+        uniform vec2 uViewport;
+        uniform float uPixelRatio;
+        uniform float uAssembled;
+        uniform float uAttrMix;
+
+        attribute float aAlpha;
+        attribute float aWarm;
+        attribute float aAlphaFrom;
+        attribute float aWarmFrom;
+
+        varying vec3 vColor;
+        varying float vAlpha;
+        varying float vWarm;
+
+        vec3 palette(float t) {
+          // 5 explicit stops: purple -> blue -> cyan -> magenta -> amber
+          vec3 c0 = vec3(0.424, 0.173, 0.851); // #6C2BD9
+          vec3 c1 = vec3(0.141, 0.251, 0.878); // #2440E0
+          vec3 c2 = vec3(0.000, 0.718, 0.788); // #00B7C9
+          vec3 c3 = vec3(0.761, 0.180, 0.816); // #C22ED0
+          vec3 c4 = vec3(0.890, 0.604, 0.176); // #E39A2D
+
+          float s = t * 4.0;
+          if (s < 1.0) return mix(c0, c1, smoothstep(0.0, 1.0, s));
+          if (s < 2.0) return mix(c1, c2, smoothstep(0.0, 1.0, s - 1.0));
+          if (s < 3.0) return mix(c2, c3, smoothstep(0.0, 1.0, s - 2.0));
+          return mix(c3, c4, smoothstep(0.0, 1.0, s - 3.0));
+        }
+
+        void main() {
+          vec3 pos = position;
+
+          // Wave in rest state (only when assembled)
+          float wave = sin(pos.x * 3.0 + uTime * 0.5) * 0.02;
+          pos.z += wave * uAssembled;
+
+          // Color by target position (not current pos, no seed noise)
+          float colorT = clamp(0.5 + 0.38 * pos.y + 0.22 * pos.z + 0.05 * sin(uTime * 0.15), 0.0, 1.0);
+          vColor = palette(colorT);
+          float effAlpha = mix(aAlphaFrom, aAlpha, uAttrMix);
+          float effWarm = mix(aWarmFrom, aWarm, uAttrMix);
+          vAlpha = 0.85 * effAlpha;
+          vWarm = effWarm;
+
+          vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+          gl_PointSize = clamp(uPixelRatio * 26.0 / -mvPosition.z, 1.0, 6.0 * uPixelRatio);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        varying float vAlpha;
+        varying float vWarm;
+
+        void main() {
+          float dist = length(gl_PointCoord - vec2(0.5));
+          if (dist > 0.5) discard;
+          float alpha = smoothstep(0.5, 0.3, dist) * vAlpha;
+          vec3 color = mix(vColor, vec3(0.851, 0.510, 0.169), vWarm); // #D9822B deep amber for warm points
+          gl_FragColor = vec4(color, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+    });
+    materialRef.current = material;
+
+    // Points
+    const points = new THREE.Points(geometry, material);
+    scene.add(points);
+    pointsRef.current = points;
+
+    // Position and scale: fit entirely in left half of screen
+    points.position.x = layout.centerX;
+    points.position.y = 0;
+    points.scale.setScalar(layout.scale);
+
+    // ?still mode: start assembled — no initial transition, positions = target
+    const urlParams = new URLSearchParams(window.location.search);
+    const isStill = urlParams.has("still");
+    if (isStill) {
+      startTimeRef.current = performance.now() - INITIAL_DURATION * 1000;
+      isAssembledRef.current = true;
+      material.uniforms.uAssembled.value = 1;
+      assembledTimeRef.current = performance.now();
+
+      // Set geometry positions to target immediately
+      const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
+      const posArray = posAttr.array as Float32Array;
+      for (let i = 0; i < pointCount * 3; i++) {
+        posArray[i] = figurePositions[i];
+      }
+      posAttr.needsUpdate = true;
+
+      // No transition
+      transitionStartRef.current = null;
+      transitionKindRef.current = null;
+
+      // Pose
+      const newPose = POSE[figure] || { baseY: 0, baseX: 0 };
+      points.rotation.y = newPose.baseY;
+      points.rotation.x = newPose.baseX;
+      currentPoseRef.current = { baseY: newPose.baseY, baseX: newPose.baseX };
+      targetPoseRef.current = { baseY: newPose.baseY, baseX: newPose.baseX };
+
+      // Pending alpha/warm already set from geometry
+      pendingTargetAlphaRef.current = new Float32Array(alphas);
+      pendingTargetWarmRef.current = new Float32Array(warms);
+      material.uniforms.uAttrMix.value = 1;
+    } else {
+      // Set initial transition state: 'in-only' from scatter to target
+      scatterPositionsRef.current = new Float32Array(pointCount * 3);
+      for (let i = 0; i < pointCount; i++) {
+        const idx = i * 3;
+        scatterPositionsRef.current[idx] = (Math.random() - 0.5) * layout.halfW * 2;
+        scatterPositionsRef.current[idx + 1] = (Math.random() - 0.5) * layout.visibleH;
+        scatterPositionsRef.current[idx + 2] = (Math.random() - 0.5) * 5;
+      }
+      const inDelays = new Float32Array(pointCount);
+      const seeds = new Float32Array(pointCount);
+      for (let i = 0; i < pointCount; i++) {
+        inDelays[i] = Math.random() * 0.35;
+        seeds[i] = Math.random();
+      }
+      inDelaysRef.current = inDelays;
+      seedsRef.current = seeds;
+      transitionStartRef.current = performance.now();
+      transitionKindRef.current = "in-only";
+      currentPoseRef.current = { baseY: 0, baseX: 0 };
+      targetPoseRef.current = POSE[figure] || { baseY: 0, baseX: 0 };
+
+      // Initialize pending alpha/warm with current figure's attributes (already in geometry)
+      pendingTargetAlphaRef.current = new Float32Array(alphas);
+      pendingTargetWarmRef.current = new Float32Array(warms);
+      material.uniforms.uAttrMix.value = 1; // from==to for in-only, mix not visible
+    }
+
+    // Animation loop
+    const animate = (time: number) => {
+      if (startTimeRef.current === null) {
+        startTimeRef.current = time;
+      }
+
+      const elapsed = (time - startTimeRef.current) / 1000;
+      const progress = Math.min(elapsed / INITIAL_DURATION, 1);
+      material.uniforms.uProgress.value = progress;
+      material.uniforms.uTime.value = elapsed;
+
+      // Transition logic
+      if (transitionStartRef.current !== null) {
+        const transElapsed = (time - transitionStartRef.current) / 1000;
+        const kind = transitionKindRef.current;
+        const duration = kind === "morph" ? MORPH_DURATION : kind === "retarget-in" ? IN_DURATION : INITIAL_DURATION;
+        const transProgress = Math.min(transElapsed / duration, 1);
+
+        let uAssembled = 0;
+
+        if (kind === "morph" && transProgress < OUT_FRACTION) {
+          // OUT phase: interpolate from snapshot to scatter
+          const outProgress = transProgress / OUT_FRACTION;
+          const outEased = outProgress * outProgress * (3.0 - 2.0 * outProgress);
+
+          const snapshot = snapshotPositionsRef.current!;
+          const scatter = scatterPositionsRef.current!;
+          const outDelays = outDelaysRef.current!;
+          const seeds = seedsRef.current!;
+
+          const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
+          const posArray = posAttr.array as Float32Array;
+
+          for (let i = 0; i < pointCount; i++) {
+            const idx = i * 3;
+            const delay = outDelays[i];
+            const t = Math.max(0, (outProgress - delay) / (1.0 - delay));
+            const eased = t * t * (3.0 - 2.0 * t);
+
+            const sx = snapshot[idx];
+            const sy = snapshot[idx + 1];
+            const sz = snapshot[idx + 2];
+            const tx = scatter[idx];
+            const ty = scatter[idx + 1];
+            const tz = scatter[idx + 2];
+
+            posArray[idx] = sx + (tx - sx) * eased;
+            posArray[idx + 1] = sy + (ty - sy) * eased;
+            posArray[idx + 2] = sz + (tz - sz) * eased;
+
+            // Turbulence
+            const turb = Math.sin(eased * Math.PI) * 0.3;
+            posArray[idx] += turb * Math.sin(seeds[i] * 10.0 + elapsed * 2.0);
+            posArray[idx + 1] += turb * Math.cos(seeds[i] * 10.0 + elapsed * 2.0);
+            posArray[idx + 2] += turb * Math.sin(seeds[i] * 15.0 + elapsed * 1.5);
+          }
+          posAttr.needsUpdate = true;
+          isAssembledRef.current = false;
+
+          // OUT phase: uAssembled smoothly 1 -> 0
+          uAssembled = 1.0 - outEased;
+        } else if (transProgress < 1.0) {
+          // IN phase: interpolate from scatter (or snapshot for retarget-in) to target
+          const inProgress = kind === "morph" ? (transProgress - OUT_FRACTION) / IN_FRACTION : transProgress;
+
+          const source = kind === "retarget-in" ? snapshotPositionsRef.current! : scatterPositionsRef.current!;
+          const target = targetPositionsRef.current!;
+          const inDelays = inDelaysRef.current!;
+          const seeds = seedsRef.current!;
+
+          const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
+          const posArray = posAttr.array as Float32Array;
+
+          for (let i = 0; i < pointCount; i++) {
+            const idx = i * 3;
+            const delay = inDelays[i];
+            const t = Math.max(0, (inProgress - delay) / (1.0 - delay));
+            const eased = t * t * (3.0 - 2.0 * t);
+
+            const sx = source[idx];
+            const sy = source[idx + 1];
+            const sz = source[idx + 2];
+            const tx = target[idx];
+            const ty = target[idx + 1];
+            const tz = target[idx + 2];
+
+            posArray[idx] = sx + (tx - sx) * eased;
+            posArray[idx + 1] = sy + (ty - sy) * eased;
+            posArray[idx + 2] = sz + (tz - sz) * eased;
+
+            // Turbulence
+            const turb = Math.sin(eased * Math.PI) * 0.3;
+            posArray[idx] += turb * Math.sin(seeds[i] * 10.0 + elapsed * 2.0);
+            posArray[idx + 1] += turb * Math.cos(seeds[i] * 10.0 + elapsed * 2.0);
+            posArray[idx + 2] += turb * Math.sin(seeds[i] * 15.0 + elapsed * 1.5);
+          }
+          posAttr.needsUpdate = true;
+          isAssembledRef.current = false;
+
+          // IN phase: uAssembled = 0 at start, smoothly to 1 in last third (0.7..1.0)
+          if (kind === "retarget-in") {
+            // Direct morph (figure change): wave envelope 1 -> 0 over first ~25%,
+            // then 0 -> 1 in last third (like IN phase).
+            if (inProgress < 0.25) {
+              const env = inProgress / 0.25;
+              uAssembled = 1.0 - env * env * (3.0 - 2.0 * env);
+            } else if (inProgress < 0.7) {
+              uAssembled = 0;
+            } else {
+              const waveProgress = (inProgress - 0.7) / 0.3;
+              uAssembled = waveProgress * waveProgress * (3.0 - 2.0 * waveProgress);
+            }
+          } else if (inProgress < 0.7) {
+            uAssembled = 0;
+          } else {
+            const waveProgress = (inProgress - 0.7) / 0.3;
+            uAssembled = waveProgress * waveProgress * (3.0 - 2.0 * waveProgress);
+          }
+
+          // Attribute crossfade: morph IN = smooth 0->1 over inProgress;
+          // retarget-in = smooth 0->1 over whole inProgress.
+          const attrT = kind === "morph"
+            ? Math.max(0, Math.min(1, (inProgress - 0.1) / 0.8))
+            : inProgress;
+          material.uniforms.uAttrMix.value = attrT * attrT * (3.0 - 2.0 * attrT);
+        } else {
+          // Transition complete
+          transitionStartRef.current = null;
+          transitionKindRef.current = null;
+          isAssembledRef.current = true;
+          assembledTimeRef.current = time;
+          uAssembled = 1;
+          material.uniforms.uAttrMix.value = 1;
+
+          // Set positions to exact target
+          const target = targetPositionsRef.current!;
+          const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
+          const posArray = posAttr.array as Float32Array;
+          for (let i = 0; i < pointCount * 3; i++) {
+            posArray[i] = target[i];
+          }
+          posAttr.needsUpdate = true;
+        }
+
+        material.uniforms.uAssembled.value = uAssembled;
+
+        // Interpolate pose during transition
+        const currentPose = currentPoseRef.current;
+        const targetPose = targetPoseRef.current;
+        const poseEased = transProgress * transProgress * (3.0 - 2.0 * transProgress);
+        points.rotation.y = currentPose.baseY + (targetPose.baseY - currentPose.baseY) * poseEased;
+        points.rotation.x = currentPose.baseX + (targetPose.baseX - currentPose.baseX) * poseEased;
+      } else if (isAssembledRef.current) {
+        // Rest state: sway/spin
+        const pose = POSE[currentFigureRef.current] || { baseY: 0, baseX: 0 };
+        const assembledElapsed = assembledTimeRef.current ? (time - assembledTimeRef.current) / 1000 : 0;
+
+        if (pose.spin) {
+          // Web: continuous rotation
+          points.rotation.y = assembledElapsed * 0.15;
+          points.rotation.x = 0;
+        } else {
+          // Others: continuous spin + sway on X
+          const swayX = Math.sin(assembledElapsed * 0.23) * 0.06;
+          points.rotation.y = pose.baseY + assembledElapsed * 0.15;
+          points.rotation.x = pose.baseX + swayX;
+        }
+
+        material.uniforms.uAssembled.value = 1;
+      } else {
+        // Initial assembly: pose * ease + sway
+        const pose = POSE[currentFigureRef.current] || { baseY: 0, baseX: 0 };
+        const eased = progress * progress * (3.0 - 2.0 * progress);
+
+        if (pose.spin) {
+          points.rotation.y = elapsed * 0.15;
+          points.rotation.x = 0;
+        } else {
+          const swayY = Math.sin(elapsed * 0.3) * 0.10;
+          const swayX = Math.sin(elapsed * 0.23) * 0.06;
+          points.rotation.y = pose.baseY * eased + swayY * eased;
+          points.rotation.x = pose.baseX * eased + swayX * eased;
+        }
+      }
+
+      renderer.render(scene, camera);
+      rafRef.current = requestAnimationFrame(animate);
+    };
+
+    rafRef.current = requestAnimationFrame(animate);
+
+    // Resize
+    const onResize = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const newAspect = w / h;
+      camera.aspect = newAspect;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      material.uniforms.uViewport.value.set(w, h);
+
+      const layout = computeFigureLayout(newAspect);
+      points.position.x = layout.centerX;
+      points.scale.setScalar(layout.scale);
+    };
+
+    window.addEventListener("resize", onResize);
+
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      window.removeEventListener("resize", onResize);
+      geometry.dispose();
+      material.dispose();
+      renderer.dispose();
+    };
+  }, []);
+
+  // Figure/replayKey change effect: start transition without recreating renderer
+  useEffect(() => {
+    if (!geometryRef.current || !materialRef.current || !pointsRef.current) return;
+
+    const geometry = geometryRef.current;
+    const material = materialRef.current;
+    const points = pointsRef.current;
+    const pointCount = POINT_COUNT;
+
+    // Skip if this is the initial mount with the same values
+    if (figure === prevFigureRef.current && replayKey === prevReplayKeyRef.current) {
+      return;
+    }
+
+    const prevFigure = prevFigureRef.current;
+    prevFigureRef.current = figure;
+    prevReplayKeyRef.current = replayKey;
+    currentFigureRef.current = figure;
+
+    const aspect = window.innerWidth / window.innerHeight;
+    const layout = computeFigureLayout(aspect);
+
+    // ?still mode: jump directly to target
+    const urlParams = new URLSearchParams(window.location.search);
+    const isStill = urlParams.has("still");
+    if (isStill) {
+      const { positions: targetPositions, alpha: targetAlpha, warm: targetWarm } = generateFigurePoints(figure);
+      const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
+      const posArray = posAttr.array as Float32Array;
+      for (let i = 0; i < pointCount * 3; i++) {
+        posArray[i] = targetPositions[i];
+      }
+      posAttr.needsUpdate = true;
+
+      const alphaAttr = geometry.getAttribute("aAlpha") as THREE.BufferAttribute;
+      const warmAttr = geometry.getAttribute("aWarm") as THREE.BufferAttribute;
+      const alphaFromAttr = geometry.getAttribute("aAlphaFrom") as THREE.BufferAttribute;
+      const warmFromAttr = geometry.getAttribute("aWarmFrom") as THREE.BufferAttribute;
+      const alphaArray = alphaAttr.array as Float32Array;
+      const warmArray = warmAttr.array as Float32Array;
+      const alphaFromArray = alphaFromAttr.array as Float32Array;
+      const warmFromArray = warmFromAttr.array as Float32Array;
+      for (let i = 0; i < pointCount; i++) {
+        alphaArray[i] = targetAlpha[i];
+        warmArray[i] = targetWarm[i];
+        alphaFromArray[i] = targetAlpha[i];
+        warmFromArray[i] = targetWarm[i];
+      }
+      alphaAttr.needsUpdate = true;
+      warmAttr.needsUpdate = true;
+      alphaFromAttr.needsUpdate = true;
+      warmFromAttr.needsUpdate = true;
+      attrFromAlphaRef.current = new Float32Array(targetAlpha);
+      attrFromWarmRef.current = new Float32Array(targetWarm);
+      material.uniforms.uAttrMix.value = 1;
+
+      const newPose = POSE[figure] || { baseY: 0, baseX: 0 };
+      points.rotation.y = newPose.baseY;
+      points.rotation.x = newPose.baseX;
+      material.uniforms.uAssembled.value = 1;
+      isAssembledRef.current = true;
+      assembledTimeRef.current = performance.now();
+      transitionStartRef.current = null;
+      transitionKindRef.current = null;
+      return;
+    }
+
+    // 1. Snapshot current positions (from old figure or intermediate transition state)
+    const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const posArray = posAttr.array as Float32Array;
+    snapshotPositionsRef.current = new Float32Array(posArray);
+
+    // 2. Generate new target positions and alpha/warm
+    const { positions: newTargetPositions, alpha: newAlpha, warm: newWarm } = generateFigurePoints(figure);
+    targetPositionsRef.current = newTargetPositions;
+
+    // Capture previous target alpha/warm BEFORE overwriting pendingTarget* refs,
+    // so the crossfade below mixes the *old* target (not the new one).
+    const prevAlphaTo = pendingTargetAlphaRef.current;
+    const prevWarmTo = pendingTargetWarmRef.current;
+    const prevAlphaFrom = attrFromAlphaRef.current;
+    const prevWarmFrom = attrFromWarmRef.current;
+    const prevMix = material.uniforms.uAttrMix.value;
+
+    pendingTargetAlphaRef.current = newAlpha;
+    pendingTargetWarmRef.current = newWarm;
+
+    // 2b. Attribute crossfade: compute effective current alpha/warm
+    // (if previous transition not finished, mix prevFrom/prevTo by current uAttrMix)
+    // and write to aAlphaFrom/aWarmFrom. Write new targets to aAlpha/aWarm
+    // immediately — shader blends them via uAttrMix.
+    const alphaAttr = geometry.getAttribute("aAlpha") as THREE.BufferAttribute;
+    const warmAttr = geometry.getAttribute("aWarm") as THREE.BufferAttribute;
+    const alphaFromAttr = geometry.getAttribute("aAlphaFrom") as THREE.BufferAttribute;
+    const warmFromAttr = geometry.getAttribute("aWarmFrom") as THREE.BufferAttribute;
+    const alphaArray = alphaAttr.array as Float32Array;
+    const warmArray = warmAttr.array as Float32Array;
+    const alphaFromArray = alphaFromAttr.array as Float32Array;
+    const warmFromArray = warmFromAttr.array as Float32Array;
+
+    for (let i = 0; i < pointCount; i++) {
+      // Effective current value: mix(prevFrom, prevTo, prevMix) if prev transition
+      // was active, else the value currently in aAlpha/aWarm.
+      const effAlpha = prevAlphaFrom && prevAlphaTo
+        ? prevAlphaFrom[i] + (prevAlphaTo[i] - prevAlphaFrom[i]) * prevMix
+        : alphaArray[i];
+      const effWarm = prevWarmFrom && prevWarmTo
+        ? prevWarmFrom[i] + (prevWarmTo[i] - prevWarmFrom[i]) * prevMix
+        : warmArray[i];
+
+      alphaFromArray[i] = effAlpha;
+      warmFromArray[i] = effWarm;
+      alphaArray[i] = newAlpha[i];
+      warmArray[i] = newWarm[i];
+    }
+    alphaAttr.needsUpdate = true;
+    warmAttr.needsUpdate = true;
+    alphaFromAttr.needsUpdate = true;
+    warmFromAttr.needsUpdate = true;
+
+    attrFromAlphaRef.current = new Float32Array(alphaFromArray);
+    attrFromWarmRef.current = new Float32Array(warmFromArray);
+
+    // uAttrMix starts at 0 for morph (OUT shows old attrs), 0 for retarget-in
+    material.uniforms.uAttrMix.value = 0;
+
+    // 3. Trigger type:
+    // - figure changed -> always direct retarget-in (no scatter), even if a
+    //   transition is already active (interrupt it from current positions).
+    // - replayKey only (same figure) -> full morph (OUT to scatter + IN).
+    // - simultaneous figure+replayKey -> figure wins (direct retarget-in).
+    const figureChanged = figure !== prevFigure;
+    const useRetargetIn = figureChanged || transitionStartRef.current !== null;
+
+    // 4. Generate new scatter positions (full visible volume) — only needed
+    // for full morph; retarget-in uses the snapshot as source.
+    const scatter = new Float32Array(pointCount * 3);
+    for (let i = 0; i < pointCount; i++) {
+      const idx = i * 3;
+      scatter[idx] = (Math.random() - 0.5) * layout.halfW * 2;
+      scatter[idx + 1] = (Math.random() - 0.5) * layout.visibleH;
+      scatter[idx + 2] = (Math.random() - 0.5) * 5;
+    }
+    scatterPositionsRef.current = scatter;
+
+    // Generate new delays and seeds
+    const outDelays = new Float32Array(pointCount);
+    const inDelays = new Float32Array(pointCount);
+    const seeds = new Float32Array(pointCount);
+    for (let i = 0; i < pointCount; i++) {
+      outDelays[i] = Math.random() * 0.12;
+      inDelays[i] = Math.random() * 0.18;
+      seeds[i] = Math.random();
+    }
+    outDelaysRef.current = outDelays;
+    inDelaysRef.current = inDelays;
+    seedsRef.current = seeds;
+
+    // 5. Pose: from = current rotation (normalized to nearest equivalent of target), to = POSE[figure]
+    const newPose = POSE[figure] || { baseY: 0, baseX: 0 };
+    const currentY = points.rotation.y;
+    const fromY = newPose.baseY + wrapToPi(currentY - newPose.baseY);
+    currentPoseRef.current = {
+      baseY: fromY,
+      baseX: points.rotation.x,
+    };
+    targetPoseRef.current = { baseY: newPose.baseY, baseX: newPose.baseX };
+
+    // 6. Start transition
+    transitionStartRef.current = performance.now();
+    transitionKindRef.current = useRetargetIn ? "retarget-in" : "morph";
+    isAssembledRef.current = false;
+    material.uniforms.uAssembled.value = 0;
+  }, [figure, replayKey]);
+
+  return (
+    <div
+      ref={containerRef}
+      style={{
+        position: "fixed",
+        inset: 0,
+        pointerEvents: "none",
+        zIndex: 1,
+      }}
+    >
+      <canvas ref={canvasRef} />
+    </div>
+  );
+}

@@ -1,0 +1,473 @@
+:root {
+  --bg: #EAE7DE;
+  --ink: #191A1E;
+  --ink-dim: rgba(25, 26, 30, 0.62);
+  --ink-faint: rgba(25, 26, 30, 0.42);
+  --accent: #e0a35c;
+  font-family: "Manrope", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+/* ---------- Stage ---------- */
+
+.stage {
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+  transition: --accent 1s linear;
+  touch-action: none;
+}
+
+/* ---------- Masthead ---------- */
+
+.masthead {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 26px clamp(20px, 4vw, 56px);
+  z-index: 5;
+}
+
+.masthead__title {
+  margin: 0;
+  font-family: "Cormorant Garamond", serif;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+
+.masthead__count {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Figure slot (placeholder until step 3) ---------- */
+
+/* Figure slot is always on the left side of the stage. */
+.figure-slot {
+  position: absolute;
+  top: 50%;
+  left: 4.5vw;
+  width: min(46vw, 640px);
+  aspect-ratio: 1;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+}
+
+/* Soft matte glow behind the figure area, tinted by the active accent. */
+.figure-slot__glow {
+  position: absolute;
+  inset: 10%;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.16;
+  filter: blur(70px);
+  transition: background 0.9s ease;
+  pointer-events: none;
+}
+
+.figure-slot__note {
+  position: relative;
+  margin: 0;
+  text-align: center;
+  font-family: "Cormorant Garamond", serif;
+  font-style: italic;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: rgba(25, 26, 30, 0.5);
+}
+
+/* ---------- Glass card ---------- */
+
+/* Card is always on the right side of the stage. */
+.card {
+  --card-w: min(440px, 38vw);
+  position: absolute;
+  top: 50%;
+  left: calc(100% - 6.5vw - var(--card-w));
+  width: var(--card-w);
+  padding: 34px 32px 30px;
+  transform: translateY(-50%);
+  border-radius: 27px;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 48%),
+    rgba(255, 255, 255, 0.46);
+  backdrop-filter: blur(22px) saturate(1.5);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.8),
+    0 0 0 2px rgba(25, 26, 30, 0.06),
+    0 35px 70px rgba(80, 75, 60, 0.18),
+    0 4px 14px rgba(80, 75, 60, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.45),
+    inset 0 -1px 0 rgba(25, 26, 30, 0.05),
+    inset 0 -18px 30px rgba(255, 255, 255, 0.25);
+  z-index: 7;
+  overflow: hidden;
+}
+
+/* ---------- Card content reel ---------- */
+
+/* Fixed viewport height so every event fits without clipping. Measured max
+   content height is ~294px (DNA event); 320px gives comfortable headroom. */
+.card {
+  --card-content-h: 320px;
+}
+
+.card__viewport {
+  height: var(--card-content-h);
+  overflow: hidden;
+}
+
+.card__reel {
+  display: flex;
+  flex-direction: column;
+}
+
+.card__cell {
+  height: var(--card-content-h);
+  flex: 0 0 var(--card-content-h);
+  display: flex;
+  flex-direction: column;
+}
+
+/* Forward: reel starts at translateY(0) showing the old cell, travels up by
+   one cell height to reveal the new one. */
+.card__reel--forward {
+  animation: reel-forward 0.7s cubic-bezier(0.65, 0, 0.2, 1) both;
+}
+
+@keyframes reel-forward {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(calc(-1 * var(--card-content-h)));
+  }
+}
+
+/* Back: reel starts at translateY(-cellH) showing the old cell, travels down
+   to translateY(0) to reveal the new one. */
+.card__reel--back {
+  animation: reel-back 0.7s cubic-bezier(0.65, 0, 0.2, 1) both;
+}
+
+@keyframes reel-back {
+  from {
+    transform: translateY(calc(-1 * var(--card-content-h)));
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.card__date {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: color-mix(in srgb, var(--accent) 62%, #191A1E);
+  font-variant-numeric: tabular-nums;
+}
+
+.card__title {
+  margin: 0 0 12px;
+  font-family: "Cormorant Garamond", serif;
+  font-size: clamp(30px, 3vw, 40px);
+  font-weight: 600;
+  line-height: 1.05;
+  color: var(--ink);
+}
+
+.card__author {
+  margin: 0 0 16px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.card__description {
+  margin: 0 0 20px;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--ink-dim);
+}
+
+.card__place {
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid rgba(25, 26, 30, 0.10);
+  font-size: 12.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+/* ---------- Central timeline ---------- */
+
+.timeline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 120px;
+  transform: translateX(-50%);
+  z-index: 6;
+}
+
+/* Thin grey vertical line, fading to transparent at both ends. */
+.timeline__line {
+  position: absolute;
+  top: 11%;
+  bottom: 11%;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(25, 26, 30, 0.18) 18%,
+    rgba(25, 26, 30, 0.18) 82%,
+    transparent 100%
+  );
+}
+
+/* Monochrome progress from the top of the line to the active node. Height is
+   set inline in App.tsx so the bar ends exactly on the active dot. */
+.timeline__progress {
+  position: absolute;
+  top: 14%;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: rgba(25, 26, 30, 0.75);
+  transition: height 0.9s cubic-bezier(0.2, 0.7, 0.2, 1);
+  z-index: 1;
+}
+
+/* Date node — the date itself sits in a gap in the line. */
+.timeline__node {
+  position: absolute;
+  left: 50%;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  transform: translate(-50%, -50%);
+  border: none;
+  border-radius: 999px;
+  background: var(--bg);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-family: "Manrope", system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  color: rgba(25, 26, 30, 0.42);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  z-index: 2;
+  transition: color 0.45s ease, font-size 0.45s cubic-bezier(0.2, 0.7, 0.2, 1),
+    font-weight 0.45s ease;
+}
+
+.timeline__node:hover {
+  color: rgba(25, 26, 30, 0.65);
+}
+
+.timeline__node:focus-visible {
+  outline: 2px solid rgba(25, 26, 30, 0.6);
+  outline-offset: 2px;
+}
+
+.timeline__node.is-active {
+  font-size: 17px;
+  font-weight: 700;
+  color: #191A1E;
+}
+
+/* ---------- Hint ---------- */
+
+.hint {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 5;
+  color: var(--ink-faint);
+}
+
+.hint p {
+  margin: 0;
+  font-size: 12.5px;
+  letter-spacing: 0.08em;
+}
+
+.hint__wheel {
+  width: 16px;
+  height: 24px;
+  border-radius: 9px;
+  border: 1.5px solid rgba(25, 26, 30, 0.42);
+  position: relative;
+}
+
+.hint__wheel::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  width: 2px;
+  height: 6px;
+  border-radius: 2px;
+  background: rgba(25, 26, 30, 0.62);
+  transform: translateX(-50%);
+  animation: wheel-hint 2.4s ease-in-out infinite;
+}
+
+@keyframes wheel-hint {
+  0%,
+  100% {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+  50% {
+    transform: translate(-50%, 7px);
+    opacity: 0.25;
+  }
+}
+
+/* Replay button for particle figure */
+.replay-btn {
+  position: absolute;
+  bottom: 24px;
+  left: 24px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.6);
+  backdrop-filter: blur(8px);
+  color: rgba(25, 26, 30, 0.6);
+  font-size: 16px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background 0.2s, color 0.2s;
+  z-index: 10;
+}
+
+.replay-btn:hover {
+  background: rgba(255, 255, 255, 0.8);
+  color: rgba(25, 26, 30, 0.8);
+}
+
+/* ---------- Small screens: rough pass, polished in step 5 ---------- */
+
+@media (max-width: 820px) {
+  .timeline {
+    left: 26px;
+    transform: none;
+    width: 60px;
+  }
+
+  .timeline__line {
+    left: 6px;
+  }
+
+  .timeline__node {
+    left: 6px;
+    transform: translate(0, -50%);
+    padding-left: 14px;
+    padding-right: 8px;
+  }
+
+  .figure-slot {
+    width: 78vw;
+    left: 50% !important;
+    right: auto !important;
+    top: 30%;
+    transform: translate(-50%, -50%);
+  }
+
+  .card {
+    left: 16px !important;
+    right: 16px !important;
+    width: auto;
+    top: auto;
+    bottom: 64px;
+    transform: none;
+    animation: card-in-mobile 0.7s ease both;
+  }
+
+  /* On mobile the card does not travel; only the vertical reel runs. */
+  .card {
+    --card-content-h: 360px;
+  }
+
+  @keyframes card-in-mobile {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hint__wheel::after {
+    animation: none;
+  }
+
+  .card,
+  .figure-slot,
+  .timeline__node,
+  .timeline__progress {
+    transition-duration: 0.01s;
+  }
+
+  .card__reel {
+    animation: none;
+  }
+}
