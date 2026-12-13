@@ -168,14 +168,14 @@ function resample(
 
 // ── builders ──────────────────────────────────────────────────────────
 
-function buildWheel() {
+function buildWheel(count: number) {
   const raw = generateWheelPoints();
   const alpha = new Float32Array(raw.length / 3).fill(1);
   const warm = new Float32Array(raw.length / 3).fill(0);
-  return resample(raw, alpha, warm, POINT_COUNT);
+  return resample(raw, alpha, warm, count);
 }
 
-function buildBook() {
+function buildBook(count: number) {
   const pts: THREE.Vector3[] = [];
   const alpha: number[] = [];
   const warm: number[] = [];
@@ -326,10 +326,10 @@ function buildBook() {
   }
 
   const raw = normalize(pts);
-  return resample(raw, new Float32Array(alpha), new Float32Array(warm), POINT_COUNT);
+  return resample(raw, new Float32Array(alpha), new Float32Array(warm), count);
 }
 
-function buildTelescope() {
+function buildTelescope(count: number) {
   const pts: THREE.Vector3[] = [];
   const alpha: number[] = [];
   const warm: number[] = [];
@@ -564,10 +564,10 @@ function buildTelescope() {
   }
 
   const raw = normalize(pts);
-  return resample(raw, new Float32Array(alpha), new Float32Array(warm), POINT_COUNT);
+  return resample(raw, new Float32Array(alpha), new Float32Array(warm), count);
 }
 
-function buildLocomotive() {
+function buildLocomotive(count: number) {
   const pts: THREE.Vector3[] = [];
   const alpha: number[] = [];
   const warm: number[] = [];
@@ -1029,10 +1029,10 @@ function buildLocomotive() {
   }
 
   const raw = normalize(pts);
-  return resample(raw, new Float32Array(alpha), new Float32Array(warm), POINT_COUNT);
+  return resample(raw, new Float32Array(alpha), new Float32Array(warm), count);
 }
 
-function buildBulb() {
+function buildBulb(count: number) {
   const pts: THREE.Vector3[] = [];
   const alpha: number[] = [];
   const warm: number[] = [];
@@ -1153,10 +1153,10 @@ function buildBulb() {
   }
 
   const raw = normalize(pts);
-  return resample(raw, new Float32Array(alpha), new Float32Array(warm), POINT_COUNT);
+  return resample(raw, new Float32Array(alpha), new Float32Array(warm), count);
 }
 
-function buildAirplane() {
+function buildAirplane(count: number) {
   const pts: THREE.Vector3[] = [];
   const alpha: number[] = [];
   const warm: number[] = [];
@@ -1402,10 +1402,10 @@ function buildAirplane() {
   }
 
   const raw = normalize(pts);
-  return resample(raw, new Float32Array(alpha), new Float32Array(warm), POINT_COUNT);
+  return resample(raw, new Float32Array(alpha), new Float32Array(warm), count);
 }
 
-function buildDNA() {
+function buildDNA(count: number) {
   const pts: THREE.Vector3[] = [];
   const alpha: number[] = [];
   const warm: number[] = [];
@@ -1463,10 +1463,10 @@ function buildDNA() {
   }
 
   const raw = normalize(pts);
-  return resample(raw, new Float32Array(alpha), new Float32Array(warm), POINT_COUNT);
+  return resample(raw, new Float32Array(alpha), new Float32Array(warm), count);
 }
 
-function buildRocket() {
+function buildRocket(count: number) {
   const pts: THREE.Vector3[] = [];
   const alpha: number[] = [];
   const warm: number[] = [];
@@ -1627,10 +1627,10 @@ function buildRocket() {
   }
 
   const raw = normalize(pts);
-  return resample(raw, new Float32Array(alpha), new Float32Array(warm), POINT_COUNT);
+  return resample(raw, new Float32Array(alpha), new Float32Array(warm), count);
 }
 
-function buildWeb() {
+function buildWeb(count: number) {
   const pts: THREE.Vector3[] = [];
   const alpha: number[] = [];
   const warm: number[] = [];
@@ -1721,10 +1721,10 @@ function buildWeb() {
   }
 
   const raw = normalize(pts);
-  return resample(raw, new Float32Array(alpha), new Float32Array(warm), POINT_COUNT);
+  return resample(raw, new Float32Array(alpha), new Float32Array(warm), count);
 }
 
-function buildSmartphone() {
+function buildSmartphone(count: number) {
   const pts: THREE.Vector3[] = [];
   const alpha: number[] = [];
   const warm: number[] = [];
@@ -1920,12 +1920,12 @@ function buildSmartphone() {
   }
 
   const raw = normalize(pts);
-  return resample(raw, new Float32Array(alpha), new Float32Array(warm), POINT_COUNT);
+  return resample(raw, new Float32Array(alpha), new Float32Array(warm), count);
 }
 
 // ── main export ───────────────────────────────────────────────────────
 
-const builders: Record<string, () => { positions: Float32Array; alpha: Float32Array; warm: Float32Array }> = {
+const builders: Record<string, (count: number) => { positions: Float32Array; alpha: Float32Array; warm: Float32Array }> = {
   wheel: buildWheel,
   book: buildBook,
   telescope: buildTelescope,
@@ -1938,11 +1938,11 @@ const builders: Record<string, () => { positions: Float32Array; alpha: Float32Ar
   smartphone: buildSmartphone,
 };
 
-export function generateFigurePoints(figure: string): { positions: Float32Array; alpha: Float32Array; warm: Float32Array } {
+export function generateFigurePoints(figure: string, count: number = POINT_COUNT): { positions: Float32Array; alpha: Float32Array; warm: Float32Array } {
   const builder = builders[figure];
   if (!builder) {
     // Fallback: wheel
-    return builders.wheel();
+    return builders.wheel(count);
   }
-  return builder();
+  return builder(count);
 }

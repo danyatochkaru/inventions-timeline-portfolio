@@ -121,6 +121,13 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
+  // Point count chosen at mount: 3600 for small screens, POINT_COUNT otherwise.
+  // Fixed for the session — morph between figures requires equal point counts.
+  const chosenCountRef = useRef<number>(
+    typeof window !== "undefined" && window.innerWidth <= 1024
+      ? 3600
+      : POINT_COUNT
+  );
 
   // Mount effect: create renderer/scene/camera/points/geometry/material once
   useEffect(() => {
@@ -154,9 +161,10 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     cameraRef.current = camera;
 
     // Generate initial figure points
-    const { positions: figurePositions, alpha: figureAlpha, warm: figureWarm } = generateFigurePoints(figure);
+    const chosenCount = chosenCountRef.current;
+    const { positions: figurePositions, alpha: figureAlpha, warm: figureWarm } = generateFigurePoints(figure, chosenCount);
     targetPositionsRef.current = figurePositions;
-    const pointCount = POINT_COUNT;
+    const pointCount = chosenCount;
 
     // Geometry: start with scatter positions, target is the initial figure
     const geometry = new THREE.BufferGeometry();
@@ -364,6 +372,8 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     }
 
     // Animation loop
+    // Throttle rendering in rest state to 50 FPS (one render per 20ms).
+    let lastRenderTs = 0;
     const animate = (time: number) => {
       if (startTimeRef.current === null) {
         startTimeRef.current = time;
@@ -540,6 +550,15 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
         }
 
         material.uniforms.uAssembled.value = 1;
+
+        // Rest-state throttling: render at most once per 20ms (50 FPS).
+        if (time - lastRenderTs >= 20) {
+          renderer.render(scene, camera);
+          lastRenderTs = time;
+        }
+
+        rafRef.current = requestAnimationFrame(animate);
+        return;
       } else {
         // Initial assembly: pose * ease + sway
         const pose = POSE[currentFigureRef.current] || { baseY: 0, baseX: 0 };
@@ -557,6 +576,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       }
 
       renderer.render(scene, camera);
+      lastRenderTs = time;
       rafRef.current = requestAnimationFrame(animate);
     };
 
@@ -623,7 +643,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     const geometry = geometryRef.current;
     const material = materialRef.current;
     const points = pointsRef.current;
-    const pointCount = POINT_COUNT;
+    const pointCount = chosenCountRef.current;
 
     // Skip if this is the initial mount with the same values
     if (figure === prevFigureRef.current && replayKey === prevReplayKeyRef.current) {
@@ -645,7 +665,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       (typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     if (isStill) {
-      const { positions: targetPositions, alpha: targetAlpha, warm: targetWarm } = generateFigurePoints(figure);
+      const { positions: targetPositions, alpha: targetAlpha, warm: targetWarm } = generateFigurePoints(figure, chosenCountRef.current);
       const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
       const posArray = posAttr.array as Float32Array;
       for (let i = 0; i < pointCount * 3; i++) {
@@ -692,7 +712,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     snapshotPositionsRef.current = new Float32Array(posArray);
 
     // 2. Generate new target positions and alpha/warm
-    const { positions: newTargetPositions, alpha: newAlpha, warm: newWarm } = generateFigurePoints(figure);
+    const { positions: newTargetPositions, alpha: newAlpha, warm: newWarm } = generateFigurePoints(figure, chosenCountRef.current);
     targetPositionsRef.current = newTargetPositions;
 
     // Capture previous target alpha/warm BEFORE overwriting pendingTarget* refs,
