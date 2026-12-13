@@ -129,12 +129,12 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     const canvas = canvasRef.current;
     const width = window.innerWidth;
     const height = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio, 2);
+    const dpr = Math.min(window.devicePixelRatio, 1.5);
 
     // Renderer
     const renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: false,
       alpha: true,
     });
     renderer.setSize(width, height);
