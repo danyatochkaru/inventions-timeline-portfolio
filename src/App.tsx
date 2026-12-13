@@ -412,7 +412,8 @@ export default function App() {
 
       <footer className="hint">
         <span className="hint__wheel" aria-hidden="true" />
-        <p>Листайте, чтобы двигаться во времени</p>
+        <span className="hint__desktop">Листайте, чтобы двигаться во времени</span>
+        <span className="hint__mobile">Смахните вверх или вниз — листайте во времени</span>
       </footer>
 
       <button

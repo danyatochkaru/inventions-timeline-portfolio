@@ -33,14 +33,30 @@ const CAM_Z = 8;
  * Position and scale so the wheel always fits entirely in the left half:
  * center at x = -0.5 * halfW (25% of screen width), diameter limited by
  * both screen height (55%) and half-width (82% of halfW).
+ * Mobile/tablet (window width <= 1024): centered in the free zone between
+ * 10% from the top and the card top (card is ~298px tall + 14px bottom gap),
+ * so the figure bottom always stays above the card regardless of window height.
  */
-function computeFigureLayout(aspect: number) {
+function computeFigureLayout(aspect: number, width: number, heightPx: number) {
   const visibleH = 2 * CAM_Z * Math.tan((FOV * Math.PI) / 360);
   const halfW = (visibleH * aspect) / 2;
   const centerX = -0.5 * halfW;
+  const centerY = 0;
   const diameter = Math.min(0.55 * visibleH, 0.82 * halfW);
   const scale = diameter / 2;
-  return { centerX, scale, visibleH, halfW };
+  if (width <= 1024) {
+    const cardTopFrac = Math.max(0, 1 - 312 / heightPx);
+    const radiusFrac = ((cardTopFrac - 0.10) / 2) * 0.92;
+    const centerFracTop = 0.10 + (cardTopFrac - 0.10) / 2;
+    return {
+      centerX: -0.16 * halfW,
+      centerY: (0.5 - centerFracTop) * visibleH,
+      scale: Math.min(2 * radiusFrac * visibleH, 1.24 * halfW) / 2,
+      visibleH,
+      halfW,
+    };
+  }
+  return { centerX, centerY, scale, visibleH, halfW };
 }
 
 /**
@@ -137,13 +153,16 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     const alphas = new Float32Array(pointCount);
     const warms = new Float32Array(pointCount);
 
-    // Scatter positions for initial assembly
-    const layout = computeFigureLayout(aspect);
+    // Scatter positions for initial assembly — world coords, then to local
+    const layout = computeFigureLayout(aspect, width, height);
     for (let i = 0; i < pointCount; i++) {
       const idx = i * 3;
-      positions[idx] = (Math.random() - 0.5) * layout.halfW * 2;
-      positions[idx + 1] = (Math.random() - 0.5) * layout.visibleH;
-      positions[idx + 2] = (Math.random() - 0.5) * 5;
+      const worldX = (Math.random() - 0.5) * 2 * layout.halfW;
+      const worldY = (Math.random() - 0.5) * layout.visibleH;
+      const worldZ = (Math.random() - 0.5) * 4;
+      positions[idx] = (worldX - layout.centerX) / layout.scale;
+      positions[idx + 1] = (worldY - layout.centerY) / layout.scale;
+      positions[idx + 2] = worldZ / layout.scale;
       alphas[i] = figureAlpha[i];
       warms[i] = figureWarm[i];
     }
@@ -242,7 +261,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
 
     // Position and scale: fit entirely in left half of screen
     points.position.x = layout.centerX;
-    points.position.y = 0;
+    points.position.y = layout.centerY;
     points.scale.setScalar(layout.scale);
 
     // ?still mode: start assembled — no initial transition, positions = target
@@ -282,9 +301,12 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       scatterPositionsRef.current = new Float32Array(pointCount * 3);
       for (let i = 0; i < pointCount; i++) {
         const idx = i * 3;
-        scatterPositionsRef.current[idx] = (Math.random() - 0.5) * layout.halfW * 2;
-        scatterPositionsRef.current[idx + 1] = (Math.random() - 0.5) * layout.visibleH;
-        scatterPositionsRef.current[idx + 2] = (Math.random() - 0.5) * 5;
+        const worldX = (Math.random() - 0.5) * 2 * layout.halfW;
+        const worldY = (Math.random() - 0.5) * layout.visibleH;
+        const worldZ = (Math.random() - 0.5) * 4;
+        scatterPositionsRef.current[idx] = (worldX - layout.centerX) / layout.scale;
+        scatterPositionsRef.current[idx + 1] = (worldY - layout.centerY) / layout.scale;
+        scatterPositionsRef.current[idx + 2] = worldZ / layout.scale;
       }
       const inDelays = new Float32Array(pointCount);
       const seeds = new Float32Array(pointCount);
@@ -506,8 +528,9 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       renderer.setSize(w, h);
       material.uniforms.uViewport.value.set(w, h);
 
-      const layout = computeFigureLayout(newAspect);
+      const layout = computeFigureLayout(newAspect, w, h);
       points.position.x = layout.centerX;
+      points.position.y = layout.centerY;
       points.scale.setScalar(layout.scale);
     };
 
@@ -542,7 +565,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     currentFigureRef.current = figure;
 
     const aspect = window.innerWidth / window.innerHeight;
-    const layout = computeFigureLayout(aspect);
+    const layout = computeFigureLayout(aspect, window.innerWidth, window.innerHeight);
 
     // ?still mode: jump directly to target
     const urlParams = new URLSearchParams(window.location.search);
@@ -661,9 +684,12 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     const scatter = new Float32Array(pointCount * 3);
     for (let i = 0; i < pointCount; i++) {
       const idx = i * 3;
-      scatter[idx] = (Math.random() - 0.5) * layout.halfW * 2;
-      scatter[idx + 1] = (Math.random() - 0.5) * layout.visibleH;
-      scatter[idx + 2] = (Math.random() - 0.5) * 5;
+      const worldX = (Math.random() - 0.5) * 2 * layout.halfW;
+      const worldY = (Math.random() - 0.5) * layout.visibleH;
+      const worldZ = (Math.random() - 0.5) * 4;
+      scatter[idx] = (worldX - layout.centerX) / layout.scale;
+      scatter[idx + 1] = (worldY - layout.centerY) / layout.scale;
+      scatter[idx + 2] = worldZ / layout.scale;
     }
     scatterPositionsRef.current = scatter;
 
