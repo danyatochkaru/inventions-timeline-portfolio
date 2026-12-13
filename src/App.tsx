@@ -1,6 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { EVENTS } from "./data/events";
-import ParticleFigure from "./components/ParticleFigure";
+
+const ParticleFigure = lazy(() => import("./components/ParticleFigure"));
+
+/** True when the user prefers reduced motion (CSS media query equivalent). */
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 /** Duration of the reel travel, in ms. */
 const REEL_MS = 700;
@@ -143,6 +153,20 @@ export default function App() {
 
   const select = (index: number) => {
     lastSelectTimeRef.current = Date.now();
+
+    // Reduced motion: no reel animation, no pending queue — switch instantly.
+    if (prefersReducedMotion()) {
+      pendingRef.current = null;
+      if (silenceTimer.current) {
+        window.clearTimeout(silenceTimer.current);
+        silenceTimer.current = null;
+      }
+      if (index !== activeIndexRef.current) {
+        activeIndexRef.current = index;
+        setActiveIndex(index);
+      }
+      return;
+    }
 
     if (index === activeIndexRef.current) {
       // Click on the already-animating target: reset pending and cancel any
@@ -321,12 +345,14 @@ export default function App() {
       </header>
 
       {/* Figure slot: replaced by the full-screen WebGL canvas in step 3. */}
-      <ParticleFigure figure={event.figure} replayKey={replayKey} />
+      <Suspense fallback={null}>
+        <ParticleFigure figure={event.figure} replayKey={replayKey} />
+      </Suspense>
 
       {/* Glass card with the event. Content is a vertical reel: a fixed-height
           viewport with a strip of cells that travels as one piece. */}
       <article className="card">
-        <div className="card__viewport">
+        <div className={`card__viewport${leaving ? " card__viewport--animating" : ""}`}>
           <div
             className={`card__reel${
               leaving ? ` card__reel--${leaving.dir}` : ""
@@ -384,7 +410,7 @@ export default function App() {
           className="timeline__progress"
           aria-hidden="true"
           style={{
-            height: `${(activeIndex / (EVENTS.length - 1)) * 72}%`,
+            height: `${(activeIndex / (EVENTS.length - 1)) * 82}%`,
           }}
         />
         {EVENTS.map((item, index) => {
@@ -396,7 +422,7 @@ export default function App() {
               className={`timeline__node${isActive ? " is-active" : ""}`}
               style={
                 {
-                  top: `${14 + (index * 72) / (EVENTS.length - 1)}%`,
+                  top: `${9 + (index * 82) / (EVENTS.length - 1)}%`,
                   "--accent": item.accent,
                 } as React.CSSProperties
               }
@@ -415,6 +441,10 @@ export default function App() {
         <span className="hint__desktop">Листайте, чтобы двигаться во времени</span>
         <span className="hint__mobile">Смахните вверх или вниз — листайте во времени</span>
       </footer>
+
+      <a className="credit" href="https://danyatochka.ru" target="_blank" rel="noreferrer">
+        сделано danyatochka.ru
+      </a>
 
       <button
         className="replay-btn"

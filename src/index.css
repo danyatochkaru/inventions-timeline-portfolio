@@ -1,3 +1,9 @@
+@property --accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #e0a35c;
+}
+
 :root {
   --bg: #EAE7DE;
   --ink: #191A1E;
@@ -118,25 +124,32 @@ button {
   --card-w: min(440px, 38vw);
   position: absolute;
   top: 50%;
-  left: calc(100% - 6.5vw - var(--card-w));
+  left: calc(50% + 7vw);
   width: var(--card-w);
-  padding: 34px 32px 30px;
+  padding: 0 32px;
   transform: translateY(-50%);
   border-radius: 27px;
-  border: 1px solid rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.75);
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 48%),
-    rgba(255, 255, 255, 0.46);
-  backdrop-filter: blur(22px) saturate(1.5);
-  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+    linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.19) 0%,
+      rgba(255, 255, 255, 0) 42%,
+      color-mix(in srgb, var(--accent) 7%, transparent) 78%,
+      rgba(255, 255, 255, 0.08) 100%
+    ),
+    rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(6px) saturate(1.4);
+  -webkit-backdrop-filter: blur(6px) saturate(1.4);
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.8),
     0 0 0 2px rgba(25, 26, 30, 0.06),
-    0 35px 70px rgba(80, 75, 60, 0.18),
+    0 35px 70px rgba(80, 75, 60, 0.16),
+    0 24px 60px color-mix(in srgb, var(--accent) 18%, transparent),
     0 4px 14px rgba(80, 75, 60, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.45),
-    inset 0 -1px 0 rgba(25, 26, 30, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.35),
     inset 0 -18px 30px rgba(255, 255, 255, 0.25);
   z-index: 7;
   overflow: hidden;
@@ -145,14 +158,32 @@ button {
 /* ---------- Card content reel ---------- */
 
 /* Fixed viewport height so every event fits without clipping. Measured max
-   content height is ~294px (DNA event); 320px gives comfortable headroom. */
+   content height is ~294px (DNA event); 400px gives comfortable headroom
+   with 46px padding on each side of the cell. */
 .card {
-  --card-content-h: 320px;
+  --card-content-h: 400px;
 }
 
 .card__viewport {
   height: var(--card-content-h);
   overflow: hidden;
+  /* Permanent mask: edges fade so content entering/leaving the viewport
+     dissolves smoothly. 10% zone = 40px at H=400, less than cell padding
+     46px, so resting content stays fully opaque. */
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 10%,
+    #000 90%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 10%,
+    #000 90%,
+    transparent 100%
+  );
 }
 
 .card__reel {
@@ -165,6 +196,7 @@ button {
   flex: 0 0 var(--card-content-h);
   display: flex;
   flex-direction: column;
+  padding: 46px 0;
 }
 
 /* Forward: reel starts at translateY(0) showing the old cell, travels up by
@@ -254,16 +286,16 @@ button {
 /* Thin grey vertical line, fading to transparent at both ends. */
 .timeline__line {
   position: absolute;
-  top: 11%;
-  bottom: 11%;
+  top: 9%;
+  bottom: 9%;
   left: 50%;
   width: 1px;
   transform: translateX(-50%);
   background: linear-gradient(
     to bottom,
     transparent 0%,
-    rgba(25, 26, 30, 0.18) 18%,
-    rgba(25, 26, 30, 0.18) 82%,
+    rgba(25, 26, 30, 0.18) 5%,
+    rgba(25, 26, 30, 0.18) 95%,
     transparent 100%
   );
 }
@@ -272,7 +304,7 @@ button {
    set inline in App.tsx so the bar ends exactly on the active dot. */
 .timeline__progress {
   position: absolute;
-  top: 14%;
+  top: 9%;
   left: 50%;
   width: 1px;
   transform: translateX(-50%);
@@ -382,7 +414,7 @@ button {
 /* Replay button for particle figure */
 .replay-btn {
   position: absolute;
-  bottom: 24px;
+  bottom: 56px;
   left: 24px;
   width: 32px;
   height: 32px;
@@ -404,6 +436,23 @@ button {
   color: rgba(25, 26, 30, 0.8);
 }
 
+/* Credit link */
+.credit {
+  position: absolute;
+  left: 24px;
+  bottom: 24px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--ink-faint);
+  text-decoration: none;
+  z-index: 5;
+}
+
+.credit:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
 /* ---------- Small screens: rough pass, polished in step 5 ---------- */
 
 @media (max-width: 1024px) {
@@ -413,8 +462,9 @@ button {
     right: 12px;
     width: 76px;
     transform: none;
-    height: 54%;
-    top: 6%;
+    top: 44px;
+    height: calc(100dvh - 44px - 322px);
+    min-height: 240px;
   }
 
   .timeline__line {
@@ -433,6 +483,7 @@ button {
     transform: translateY(-50%);
     padding: 0 8px 0 10px;
     font-size: 10px;
+    min-height: 24px;
   }
 
   .timeline__node.is-active {
@@ -465,12 +516,16 @@ button {
     top: auto;
     bottom: 14px;
     transform: none;
-    padding: 20px 20px 16px;
+    padding: 0 20px;
     animation: card-in-mobile 0.7s ease both;
   }
 
   .card {
-    --card-content-h: 260px;
+    --card-content-h: 292px;
+  }
+
+  .card__cell {
+    padding: 30px 0;
   }
 
   .card__title {
@@ -496,10 +551,10 @@ button {
     padding-top: 10px;
   }
 
-  /* Hint: top, swipe text, wheel icon hidden */
+  /* Hint: above the card, swipe text, wheel icon hidden */
   .hint {
-    top: 64px;
-    bottom: auto;
+    top: auto;
+    bottom: 332px;
     max-width: 280px;
     text-align: center;
     font-size: 12px;
@@ -519,6 +574,12 @@ button {
 
   .replay-btn {
     display: none;
+  }
+
+  .credit {
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 310px;
   }
 
   @keyframes card-in-mobile {

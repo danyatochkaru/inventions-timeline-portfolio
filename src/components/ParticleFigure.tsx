@@ -44,8 +44,13 @@ function computeFigureLayout(aspect: number, width: number, heightPx: number) {
   const centerY = 0;
   const diameter = Math.min(0.55 * visibleH, 0.82 * halfW);
   const scale = diameter / 2;
+  if (width <= 0 || heightPx <= 0) {
+    // Transient zero-size viewport (e.g. mid-resize): return a safe layout
+    // from the desktop formula so nothing becomes NaN.
+    return { centerX, centerY, scale, visibleH, halfW };
+  }
   if (width <= 1024) {
-    const cardTopFrac = Math.max(0, 1 - 312 / heightPx);
+    const cardTopFrac = Math.max(0, 1 - 306 / heightPx);
     const radiusFrac = ((cardTopFrac - 0.10) / 2) * 0.92;
     const centerFracTop = 0.10 + (cardTopFrac - 0.10) / 2;
     return {
@@ -110,6 +115,12 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
   // at transition trigger; aAlpha/aWarm = new target. uAttrMix blends them.
   const attrFromAlphaRef = useRef<Float32Array | null>(null);
   const attrFromWarmRef = useRef<Float32Array | null>(null);
+  // Reduced motion: static pose, no spin/sway, no wave animation.
+  const reducedMotionRef = useRef<boolean>(
+    typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 
   // Mount effect: create renderer/scene/camera/points/geometry/material once
   useEffect(() => {
@@ -183,6 +194,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
         uPixelRatio: { value: dpr },
         uAssembled: { value: 0 },
         uAttrMix: { value: 1 },
+        uWaveAmp: { value: 1 },
       },
       vertexShader: `
         uniform float uProgress;
@@ -191,6 +203,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
         uniform float uPixelRatio;
         uniform float uAssembled;
         uniform float uAttrMix;
+        uniform float uWaveAmp;
 
         attribute float aAlpha;
         attribute float aWarm;
@@ -219,8 +232,9 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
         void main() {
           vec3 pos = position;
 
-          // Wave in rest state (only when assembled)
-          float wave = sin(pos.x * 3.0 + uTime * 0.5) * 0.02;
+          // Wave in rest state (only when assembled). Under reduced motion
+          // uWaveAmp is 0, so the wave stays flat instead of animating.
+          float wave = sin(pos.x * 3.0 + uTime * 0.5) * 0.02 * uWaveAmp;
           pos.z += wave * uAssembled;
 
           // Color by target position (not current pos, no seed noise)
@@ -253,6 +267,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       depthWrite: false,
     });
     materialRef.current = material;
+    if (reducedMotionRef.current) material.uniforms.uWaveAmp.value = 0;
 
     // Points
     const points = new THREE.Points(geometry, material);
@@ -264,9 +279,13 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     points.position.y = layout.centerY;
     points.scale.setScalar(layout.scale);
 
-    // ?still mode: start assembled — no initial transition, positions = target
+    // ?still mode: start assembled — no initial transition, positions = target.
+    // Reduced motion starts in still mode as well (no assembly animation).
     const urlParams = new URLSearchParams(window.location.search);
-    const isStill = urlParams.has("still");
+    const isStill =
+      urlParams.has("still") ||
+      (typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     if (isStill) {
       startTimeRef.current = performance.now() - INITIAL_DURATION * 1000;
       isAssembledRef.current = true;
@@ -480,11 +499,15 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
         points.rotation.y = currentPose.baseY + (targetPose.baseY - currentPose.baseY) * poseEased;
         points.rotation.x = currentPose.baseX + (targetPose.baseX - currentPose.baseX) * poseEased;
       } else if (isAssembledRef.current) {
-        // Rest state: sway/spin
+        // Rest state: sway/spin. Under reduced motion the figure stays
+        // statically in its base pose — no spin, no sway.
         const pose = POSE[currentFigureRef.current] || { baseY: 0, baseX: 0 };
         const assembledElapsed = assembledTimeRef.current ? (time - assembledTimeRef.current) / 1000 : 0;
 
-        if (pose.spin) {
+        if (reducedMotionRef.current) {
+          points.rotation.y = pose.baseY;
+          points.rotation.x = pose.baseX;
+        } else if (pose.spin) {
           // Web: continuous rotation
           points.rotation.y = assembledElapsed * 0.15;
           points.rotation.x = 0;
@@ -522,6 +545,11 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     const onResize = () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
+      // Transient resize guard: skip layout application while the viewport
+      // has zero size, otherwise computeFigureLayout produces NaN positions
+      // and the figure disappears.
+      if (w === 0 || h === 0) return;
+
       const newAspect = w / h;
       camera.aspect = newAspect;
       camera.updateProjectionMatrix();
@@ -569,7 +597,10 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
 
     // ?still mode: jump directly to target
     const urlParams = new URLSearchParams(window.location.search);
-    const isStill = urlParams.has("still");
+    const isStill =
+      urlParams.has("still") ||
+      (typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     if (isStill) {
       const { positions: targetPositions, alpha: targetAlpha, warm: targetWarm } = generateFigurePoints(figure);
       const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
