@@ -106,6 +106,9 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
   const targetPoseRef = useRef<{ baseY: number; baseX: number }>({ baseY: 0, baseX: 0 });
   const isAssembledRef = useRef<boolean>(false);
   const assembledTimeRef = useRef<number | null>(null);
+  // Rest-state bob: phase driven by assembledElapsed (seconds since assembly),
+  // which is already reset on transitions, so the bob restarts from sin(0)=0
+  // and never jumps the figure position.
   const prevFigureRef = useRef<string>(figure);
   const prevReplayKeyRef = useRef<number>(replayKey);
   const pendingTargetAlphaRef = useRef<Float32Array | null>(null);
@@ -534,6 +537,18 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
         // statically in its base pose — no spin, no sway.
         const pose = POSE[currentFigureRef.current] || { baseY: 0, baseX: 0 };
         const assembledElapsed = assembledTimeRef.current ? (time - assembledTimeRef.current) / 1000 : 0;
+
+        // Subtle vertical bob in rest state: ~4.5s period, 2% of figure radius.
+        // Phase driven by assembledElapsed (seconds since assembly), which is
+        // already reset on transitions; disabled under reduced motion.
+        const layout = computeFigureLayout(
+          window.innerWidth / window.innerHeight,
+          window.innerWidth,
+          window.innerHeight
+        );
+        points.position.y =
+          layout.centerY +
+          (reducedMotionRef.current ? 0 : Math.sin(assembledElapsed * 1.4) * 0.02 * layout.scale);
 
         if (reducedMotionRef.current) {
           points.rotation.y = pose.baseY;
