@@ -109,6 +109,9 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
   // Rest-state bob: phase driven by assembledElapsed (seconds since assembly),
   // which is already reset on transitions, so the bob restarts from sin(0)=0
   // and never jumps the figure position.
+  // Bob exit offset: residual bob displacement captured at transition start,
+  // decayed to 0 over the transition so position.y lands exactly at centerY.
+  const bobExitOffsetRef = useRef<number>(0);
   const prevFigureRef = useRef<string>(figure);
   const prevReplayKeyRef = useRef<number>(replayKey);
   const pendingTargetAlphaRef = useRef<Float32Array | null>(null);
@@ -363,6 +366,9 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       }
       inDelaysRef.current = inDelays;
       seedsRef.current = seeds;
+      // Capture residual bob offset so the transition can decay it to 0
+      const initLayout = computeFigureLayout(aspect, width, height);
+      bobExitOffsetRef.current = points.position.y - initLayout.centerY;
       transitionStartRef.current = performance.now();
       transitionKindRef.current = "in-only";
       currentPoseRef.current = { baseY: 0, baseX: 0 };
@@ -525,6 +531,16 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
         }
 
         material.uniforms.uAssembled.value = uAssembled;
+
+        // Decay residual bob offset to 0 over the transition so position.y
+        // lands exactly at centerY when the transition completes — seamless
+        // with the rest-state bob which starts from sin(0)=0.
+        const transLayout = computeFigureLayout(
+          window.innerWidth / window.innerHeight,
+          window.innerWidth,
+          window.innerHeight
+        );
+        points.position.y = transLayout.centerY + bobExitOffsetRef.current * (1 - transProgress);
 
         // Interpolate pose during transition
         const currentPose = currentPoseRef.current;
@@ -826,6 +842,8 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     targetPoseRef.current = { baseY: newPose.baseY, baseX: newPose.baseX };
 
     // 6. Start transition
+    // Capture residual bob offset so the transition can decay it to 0
+    bobExitOffsetRef.current = points.position.y - layout.centerY;
     transitionStartRef.current = performance.now();
     transitionKindRef.current = useRetargetIn ? "retarget-in" : "morph";
     isAssembledRef.current = false;
