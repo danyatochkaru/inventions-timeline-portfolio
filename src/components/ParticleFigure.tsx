@@ -195,6 +195,8 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
         uAssembled: { value: 0 },
         uAttrMix: { value: 1 },
         uWaveAmp: { value: 1 },
+        uMouse: { value: new THREE.Vector2(0, 0) },
+        uMouseAmt: { value: 0 },
       },
       vertexShader: `
         uniform float uProgress;
@@ -204,6 +206,8 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
         uniform float uAssembled;
         uniform float uAttrMix;
         uniform float uWaveAmp;
+        uniform vec2 uMouse;
+        uniform float uMouseAmt;
 
         attribute float aAlpha;
         attribute float aWarm;
@@ -247,7 +251,20 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
 
           vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
           gl_PointSize = clamp(uPixelRatio * 26.0 / -mvPosition.z, 1.0, 6.0 * uPixelRatio);
-          gl_Position = projectionMatrix * mvPosition;
+          vec4 clipPos = projectionMatrix * mvPosition;
+          vec2 ndc = clipPos.xy / clipPos.w;
+          float aspect = uViewport.x / max(uViewport.y, 1.0);
+          vec2 dvec = (uMouse - ndc) * vec2(aspect, 1.0);
+          float dist = length(dvec);
+          float infl = smoothstep(0.38, 0.0, dist) * uMouseAmt;
+          vec2 dir = dist > 0.0001 ? dvec / dist : vec2(0.0);
+          // притяжение: до 0.018 NDC (~8px при 900px высоте), квадрат влияния
+          vec2 pull = dir * (infl * infl) * 0.018;
+          // дрожь: хеш по позиции точки, высокая частота, амплитуда 0.0035 NDC
+          float h = fract(sin(dot(position.xy, vec2(12.9898, 78.233))) * 43758.5453);
+          vec2 jitter = vec2(sin(uTime * 23.0 + h * 40.0), cos(uTime * 19.0 + h * 57.0)) * infl * 0.0035;
+          clipPos.xy += (pull + jitter) * clipPos.w;
+          gl_Position = clipPos;
         }
       `,
       fragmentShader: `
@@ -356,6 +373,10 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       const progress = Math.min(elapsed / INITIAL_DURATION, 1);
       material.uniforms.uProgress.value = progress;
       material.uniforms.uTime.value = elapsed;
+
+      // Mouse attraction + jitter uniforms
+      material.uniforms.uMouse.value.set(mouseState.x, mouseState.y);
+      material.uniforms.uMouseAmt.value += ((mouseState.active ? 1 : 0) - material.uniforms.uMouseAmt.value) * 0.07;
 
       // Transition logic
       if (transitionStartRef.current !== null) {
@@ -564,9 +585,31 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
 
     window.addEventListener("resize", onResize);
 
+    // Mouse interaction: pointer position in NDC + smooth amount
+    const mouseState = { x: 0, y: 0, active: false };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" && e.pointerType !== "pen") return;
+      mouseState.x = (e.clientX / window.innerWidth) * 2 - 1;
+      mouseState.y = -((e.clientY / window.innerHeight) * 2 - 1);
+      mouseState.active = true;
+    };
+
+    const onPointerLeave = () => { mouseState.active = false; };
+    const onBlur = () => { mouseState.active = false; };
+
+    if (!reducedMotionRef.current) {
+      window.addEventListener("pointermove", onPointerMove);
+      document.addEventListener("pointerleave", onPointerLeave);
+      window.addEventListener("blur", onBlur);
+    }
+
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("pointerleave", onPointerLeave);
+      window.removeEventListener("blur", onBlur);
       geometry.dispose();
       material.dispose();
       renderer.dispose();

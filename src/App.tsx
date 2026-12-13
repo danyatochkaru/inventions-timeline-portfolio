@@ -31,6 +31,10 @@ const TOUCH_THRESHOLD = 48;
 export default function App() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [replayKey, setReplayKey] = useState(0);
+  const [overFigure, setOverFigure] = useState(false);
+  const overFigureRef = useRef(false);
+  /** Ref to the black-hole dot that replaces the cursor on the whole page. */
+  const blackHoleRef = useRef<HTMLDivElement | null>(null);
   /** Event that is currently leaving the card, or null on first load. */
   const [leaving, setLeaving] = useState<{
     event: (typeof EVENTS)[number];
@@ -208,6 +212,57 @@ export default function App() {
     return () => {
       if (leavingTimer.current) window.clearTimeout(leavingTimer.current);
       if (silenceTimer.current) window.clearTimeout(silenceTimer.current);
+    };
+  }, []);
+
+  // Show the black-hole dot whenever the mouse/pen pointer is inside the
+  // window (desktop, fine pointers). The dot replaces the native cursor on
+  // the whole page. State changes only on false->true transitions.
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function" ||
+      !window.matchMedia("(pointer: fine)").matches
+    ) {
+      return;
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (window.innerWidth <= 1024) return;
+      if (e.pointerType !== "mouse" && e.pointerType !== "pen") return;
+
+      const x = e.clientX;
+      const y = e.clientY;
+
+      // Directly move the black-hole dot on every pointer move (no setState).
+      if (blackHoleRef.current) {
+        blackHoleRef.current.style.transform =
+          `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+      }
+
+      if (!overFigureRef.current) {
+        overFigureRef.current = true;
+        setOverFigure(true);
+      }
+    };
+
+    const deactivate = () => {
+      if (overFigureRef.current) {
+        overFigureRef.current = false;
+        setOverFigure(false);
+      }
+    };
+
+    const onPointerLeave = deactivate;
+    const onBlur = deactivate;
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    document.addEventListener("pointerleave", onPointerLeave);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("pointerleave", onPointerLeave);
+      window.removeEventListener("blur", onBlur);
     };
   }, []);
 
@@ -453,6 +508,15 @@ export default function App() {
       >
         ↺
       </button>
+
+      {/* Black-hole dot that replaces the cursor on the whole page. */}
+      <div
+        ref={blackHoleRef}
+        className={`blackhole${overFigure ? " blackhole--on" : ""}`}
+        aria-hidden="true"
+      >
+        <span className="blackhole__core" />
+      </div>
     </main>
   );
 }
