@@ -84,6 +84,7 @@ const POSE: Record<string, { baseY: number; baseX: number; spin?: boolean }> = {
 export default function ParticleFigure({ figure, replayKey }: ParticleFigureProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const blurCanvasRef = useRef<HTMLCanvasElement>(null);
   const startTimeRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -135,6 +136,12 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       : POINT_COUNT
   );
 
+  // Fallback blur for browsers without backdrop-filter (old Firefox): a second
+  // 2D canvas copies the WebGL area under the .card and blurs it via
+  // ctx.filter. Active only when backdrop-filter is unsupported.
+  const useFallbackBlurRef = useRef<boolean>(false);
+  const cardRef = useRef<Element | null>(null);
+
   // Mount effect: create renderer/scene/camera/points/geometry/material once
   useEffect(() => {
     if (!containerRef.current || !canvasRef.current) return;
@@ -143,6 +150,15 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     const width = window.innerWidth;
     const height = window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio, 1.5);
+
+    // Fallback blur activation: only when backdrop-filter is unsupported.
+    const supportsBackdrop =
+      CSS.supports("backdrop-filter", "blur(1px)") ||
+      CSS.supports("-webkit-backdrop-filter", "blur(1px)");
+    useFallbackBlurRef.current = !supportsBackdrop;
+    if (useFallbackBlurRef.current && blurCanvasRef.current) {
+      blurCanvasRef.current.style.display = "block";
+    }
 
     // Renderer
     const renderer = new THREE.WebGLRenderer({
@@ -383,6 +399,55 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
     // Animation loop
     // Throttle rendering in rest state to 50 FPS (one render per 20ms).
     let lastRenderTs = 0;
+
+    // Fallback blur copy: runs right after renderer.render() in the same
+    // synchronous frame, while the WebGL buffer is still valid. Copies the
+    // area under the .card with a 16 CSS-px expansion against transparent
+    // blur fringe at the edges.
+    const copyBlurFallback = () => {
+      const blurCanvas = blurCanvasRef.current;
+      if (!blurCanvas) return;
+      if (!cardRef.current) {
+        cardRef.current = document.querySelector(".card");
+      }
+      const card = cardRef.current;
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      if (rect.width === 0) return;
+
+      const pr = renderer.getPixelRatio();
+      const w = Math.round(rect.width * pr);
+      const h = Math.round(rect.height * pr);
+      if (blurCanvas.width !== w || blurCanvas.height !== h) {
+        blurCanvas.width = w;
+        blurCanvas.height = h;
+      }
+      blurCanvas.style.width = `${rect.width}px`;
+      blurCanvas.style.height = `${rect.height}px`;
+      blurCanvas.style.left = `${rect.left}px`;
+      blurCanvas.style.top = `${rect.top}px`;
+
+      const ctx = blurCanvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, blurCanvas.width, blurCanvas.height);
+      ctx.filter = `blur(${6 * pr}px) saturate(1.4)`;
+
+      const E = 16 * pr;
+      const srcX = rect.left * pr - E;
+      const srcY = rect.top * pr - E;
+      const srcW = rect.width * pr + 2 * E;
+      const srcH = rect.height * pr + 2 * E;
+      const x0 = Math.max(0, srcX);
+      const y0 = Math.max(0, srcY);
+      const x1 = Math.min(canvas.width, srcX + srcW);
+      const y1 = Math.min(canvas.height, srcY + srcH);
+      const dx = x0 - srcX;
+      const dy = y0 - srcY;
+      ctx.drawImage(canvas, x0, y0, x1 - x0, y1 - y0, dx, dy, x1 - x0, y1 - y0);
+      ctx.filter = "none";
+    };
+
     const animate = (time: number) => {
       if (startTimeRef.current === null) {
         startTimeRef.current = time;
@@ -585,6 +650,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
         // Rest-state throttling: render at most once per 20ms (50 FPS).
         if (time - lastRenderTs >= 20) {
           renderer.render(scene, camera);
+          if (useFallbackBlurRef.current) copyBlurFallback();
           lastRenderTs = time;
         }
 
@@ -607,6 +673,7 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       }
 
       renderer.render(scene, camera);
+      if (useFallbackBlurRef.current) copyBlurFallback();
       lastRenderTs = time;
       rafRef.current = requestAnimationFrame(animate);
     };
@@ -861,6 +928,17 @@ export default function ParticleFigure({ figure, replayKey }: ParticleFigureProp
       }}
     >
       <canvas ref={canvasRef} />
+      <canvas
+        ref={blurCanvasRef}
+        style={{
+          position: "fixed",
+          left: 0,
+          top: 0,
+          pointerEvents: "none",
+          borderRadius: 27,
+          display: "none",
+        }}
+      />
     </div>
   );
 }
